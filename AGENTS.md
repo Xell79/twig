@@ -46,7 +46,9 @@ read it when present. Keep one shared guide rather than per-agent copies.
 - Test builds do not bump `versionCode` or `versionName`. Small UI iterations need
   a compile/build check, such as `:app:compileFullReleaseKotlin`.
 - Default combined APKs contain `arm64-v8a` + `x86_64`; per-ABI releases also support
-  `armeabi-v7a`. See the build reference for split options.
+  `armeabi-v7a`. For an ARM64-only test APK use
+  `:app:assembleLibreDebug -Pabis=arm64-v8a`; debug uses the separate
+  `com.twig.app.debug` application ID. See the build reference for split options.
 - The server-side index generator is a standalone Rust CLI, not an Android module.
   Build its static ARM64 binary with `tools/twig-index/build-arm64.sh`; it needs
   `cargo-zigbuild` and `zig`. See [tools/twig-index/README.md](tools/twig-index/README.md).

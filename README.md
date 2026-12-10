@@ -6,6 +6,12 @@
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">中文</a></p>
 
+> **Fork:** This tree is a modified fork of [upstream Twig](https://github.com/dev2ex/twig),
+> not an official release. Local changes improve restic snapshot and SAF handling,
+> index memory use and zstd decoding. Debug builds use a separate application ID
+> (`com.twig.app.debug`) and can coexist with upstream. The upstream download,
+> signing and reproducibility statements below describe upstream releases, not this fork.
+
 A size-first, dual-pane file manager for Android: every storage source lives in
 one tree and expands in place, instead of each being its own screen to enter.
 Native Kotlin and XML views, no Material library, minimal dependencies. When
@@ -678,10 +684,15 @@ Twig can find it and save it as a connection.
 
 ## Building
 
-Use JDK 21 and the Android SDK/NDK versions pinned in `app/build.gradle.kts`.
+Use JDK 21 and the Android SDK/NDK/CMake versions pinned in `app/build.gradle.kts`.
+For a clean build, use a clean checkout of the desired revision, configure
+`ANDROID_HOME` for your SDK and run the checked-in Gradle wrapper. The wrapper
+verifies its distribution against the pinned SHA-256. A clean build is not a
+guarantee of byte-for-byte reproducibility across environments or signing keys.
 
 ```bash
 ./gradlew :app:assembleFullDebug       # installable debug APK (with RAR)
+./gradlew :app:assembleLibreDebug -Pabis=arm64-v8a  # smaller ARM64 test APK
 ./gradlew :app:assembleFullRelease     # R8-optimised release (with RAR)
 ./gradlew :app:assembleLibreRelease    # F-Droid variant (no RAR, 100% FLOSS)
 ./gradlew :app:bundleLibreRelease     # libre AAB for store upload
@@ -724,8 +735,9 @@ Tests:
 ./gradlew :app:testFullReleaseUnitTest
 ```
 
-Notes: build-tools are pinned to 36.1.0; only `arm64-v8a` and `x86_64` ABIs are
-built by default. The opt-in ABI split also builds experimental `armeabi-v7a` APKs.
+Notes: build-tools are pinned to 36.1.0; debug and release APKs contain
+`arm64-v8a` and `x86_64` by default. `-Pabis` selects ABIs explicitly; the
+opt-in ABI split also builds experimental `armeabi-v7a` APKs.
 R8 is enabled, and JNI entry points for libsmb2 and zstd are kept by name.
 
 For a release rehearsal, run `tools/release.sh` from a clean, committed tree with

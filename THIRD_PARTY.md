@@ -130,7 +130,7 @@ The Classpath Exception on `desugar_jdk_libs` permits linking without the copyle
 | Component | Version | License | Used for |
 |---|---|---|---|
 | AndroidSVG (`com.caverock:androidsvg-aar`) | 1.4 | Apache-2.0 | Static SVG viewer, comparison and thumbnails |
-| Kotlin stdlib | 1.9.24 | Apache-2.0 | — |
+| Kotlin stdlib | 2.2.10 (plugin default; verify resolved version) | Apache-2.0 | — |
 | `kotlinx-coroutines-android` | 1.8.1 | Apache-2.0 | Coroutines |
 | AndroidX `core-ktx` | 1.13.1 | Apache-2.0 | — |
 | AndroidX `appcompat` | 1.7.0 | Apache-2.0 | — |
@@ -178,7 +178,7 @@ font license is involved.
 | Apache MINA SSHD (`sshd-sftp`) | 2.12.1 | Apache-2.0 |
 | `io.airlift:aircompressor` | 0.25 | Apache-2.0 |
 | `org.json:json` | 20240303 | Public Domain |
-| Android Gradle Plugin / Gradle | 8.5.2 / wrapper | Apache-2.0 |
+| Android Gradle Plugin / Gradle | 8.10.0 / 8.11.1 | Apache-2.0 |
 
 ---
 

@@ -190,7 +190,7 @@
             android:name=".ui.TerminalActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="com.twig.app.terminal"
+            android:taskAffinity="${applicationId}.terminal"
             android:icon="@drawable/ic_shortcut_terminal"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize"
@@ -366,7 +366,7 @@
         <activity
             android:name=".ui.OpenShortcutActivity"
             android:exported="false"
-            android:taskAffinity="com.twig.app.shortcut"
+            android:taskAffinity="${applicationId}.shortcut"
             android:label="@string/app_name"
             android:theme="@style/Theme.Twig.Translucent" />
 

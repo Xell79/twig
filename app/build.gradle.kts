@@ -130,6 +130,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = true          // R8 code obfuscation / shrinking
             isShrinkResources = true        // resource shrinking
@@ -190,10 +193,6 @@ android {
         isCoreLibraryDesugaringEnabled = true // required by the jellyfin ffmpeg decoder
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     // ★ AGP puts a "Dependency metadata" blob in the APK signing block by default —
     // an encrypted-for-Google inventory of the libraries used, meant for Play Console
     // vulnerability scanning. F-Droid's scanner rejects it outright ("found extra
@@ -232,6 +231,12 @@ android {
         // Drop this, the cpp/termux directory and its CMake target together,
         // once upstream ships an aligned build.
         jniLibs.pickFirsts += "**/libtermux.so"
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 

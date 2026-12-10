@@ -19,6 +19,11 @@ keystore.properties
 # Machine-local: test device address, release directory, local service credentials
 AGENTS.local.md
 .claude/
+.kilo/
+.codegraph/
+/sdk/
+/android-sdk/
+/tools/build-android-logged.sh
 
 # Internal security reviews / audit reports — findings, file:line and repro details
 # for issues in this codebase. Never publish these alongside the source.

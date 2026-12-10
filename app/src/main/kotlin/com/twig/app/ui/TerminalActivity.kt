@@ -992,7 +992,7 @@ class TerminalActivity : TwigActivity() {
             Thread({
                 val pidOut = IntArray(1)
                 val pfd = runCatching {
-                    val svc = com.twig.app.priv.PrivService.get()
+                    val svc = com.twig.app.priv.PrivService.get(applicationContext)
                         ?: error("could not bind the Shizuku helper")
                     val uid = svc.uid
                     Log.i(PRIV_TAG, "helper uid=$uid")

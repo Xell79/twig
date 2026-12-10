@@ -1,0 +1,2 @@
+# Preserve the Gradle-generated Windows wrapper's CRLF bytes in Git and checkouts.
+gradlew.bat -text whitespace=cr-at-eol

@@ -28,8 +28,8 @@ object PrivService {
      */
     private const val VERSION = 4
 
-    private val args = Shizuku.UserServiceArgs(
-        ComponentName("com.twig.app", TwigPrivService::class.java.name),
+    private fun args(ctx: Context) = Shizuku.UserServiceArgs(
+        ComponentName(ctx.packageName, TwigPrivService::class.java.name),
     )
         // daemon(false): lives with the app — goes away when it exits, no
         // resident process left on the user's device
@@ -82,12 +82,12 @@ object PrivService {
      * called on a background thread** — Shizuku starting that process runs
      * through app_process, which takes several hundred milliseconds.
      */
-    fun get(timeoutMs: Long = 20_000): ITwigPrivService? {
+    fun get(ctx: Context, timeoutMs: Long = 20_000): ITwigPrivService? {
         service?.let { if (runCatching { it.asBinder().pingBinder() }.getOrDefault(false)) return it }
         val latch = synchronized(lock) {
             pending ?: CountDownLatch(1).also { pending = it }
         }
-        runCatching { Shizuku.bindUserService(args, conn) }.onFailure {
+        runCatching { Shizuku.bindUserService(args(ctx), conn) }.onFailure {
             Log.w(TAG, "bindUserService threw", it)
             synchronized(lock) { pending = null }
             return null
@@ -97,8 +97,8 @@ object PrivService {
         return service
     }
 
-    fun unbind() {
-        runCatching { Shizuku.unbindUserService(args, conn, true) }
+    fun unbind(ctx: Context) {
+        runCatching { Shizuku.unbindUserService(args(ctx), conn, true) }
         synchronized(lock) { service = null }
     }
 

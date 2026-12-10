@@ -6,6 +6,12 @@
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
+> **分支说明：** 本仓库是 [Twig 上游](https://github.com/dev2ex/twig)的修改版，
+> 不是官方发行版。修改涉及 restic 快照、SAF、索引内存和 zstd 解码。
+> 调试版本使用独立的 `com.twig.app.debug` 包名，可与上游版本共存。
+> 下文的下载、签名与可复现构建说明针对上游发行版；本分支的构建说明见
+> [英文 README](README.md#building)。
+
 一个体积优先的双面板 Android 文件管理器:所有来源都在同一棵树里就地展开,而不是各自
 一个要「进去」的界面。原生 Kotlin + XML View,不引入 Material 库,依赖压到最低。
 能手写就手写——WebDAV、S3 签名、git、restic 全部从零实现。
