@@ -164,6 +164,25 @@ class ResticHistoryTest {
         assertEquals(node.key, vm.state.value.currentKey)
     }
 
+    @Test fun `pane renders the newest published root and its incomplete status together`() = runTest(dispatcher) {
+        val broken = File(repository, "snapshots/${"b".repeat(64)}")
+        broken.writeText("broken")
+        vm.revealPath(XFile("file", repository.path, true))
+        advanceUntilIdle()
+        val node = vm.state.value.rows.filterIsInstance<PaneViewModel.ResticNode>().single()
+        vm.unlockRestic(node.repoDir, "test123") { ok, error -> assertTrue(error, ok) }
+        advanceUntilIdle()
+        assertTrue(vm.state.value.rows.filterIsInstance<PaneViewModel.ActionNode>().any { it.id.startsWith("restic_incomplete:") })
+        val fs = FsRegistry.all().filterIsInstance<com.twig.fs.restic.ResticFileSystem>().single()
+        assertTrue(broken.delete())
+        fs.retryIncompleteSnapshots()
+        vm.toggleRestic(vm.state.value.rows.filterIsInstance<PaneViewModel.ResticNode>().single())
+        vm.toggleRestic(vm.state.value.rows.filterIsInstance<PaneViewModel.ResticNode>().single())
+        assertFalse(vm.state.value.rows.filterIsInstance<PaneViewModel.ActionNode>().any { it.id.startsWith("restic_incomplete:") })
+        assertTrue(vm.state.value.rows.filterIsInstance<PaneViewModel.FileNode>().any { it.file.path == "/latest" })
+        assertNotNull(fs.listedSnapshot("/latest"))
+    }
+
     @Test fun `repository unlock completion preserves a later selection`() = runTest(dispatcher) {
         vm.revealPath(XFile("file", repository.path, true))
         advanceUntilIdle()
@@ -234,6 +253,25 @@ class ResticHistoryTest {
         advanceUntilIdle()
         assertFalse(failure.isNullOrBlank())
         assertEquals(current, vm.state.value.currentDir)
+    }
+
+    @Test fun `history does not expose backend exception details`() = runTest(dispatcher) {
+        val local = LocalFileSystem()
+        FsRegistry.register(object : FileSystem by local {
+            override val scheme = "file"
+            override fun list(dir: XFile): List<XFile> {
+                if (dir.path == File(repository, "snapshots").path) error("private backend detail")
+                return local.list(dir)
+            }
+        })
+        try {
+            var failure: String? = null
+            vm.revealHistory(entry(), "test123") { ok, error -> assertFalse(ok); failure = error }
+            advanceUntilIdle()
+            assertEquals(app.getString(R.string.info_failed), failure)
+        } finally {
+            FsRegistry.register(local)
+        }
     }
 
     @Test fun `collapse abandons pending restore and deleted connections do not become local paths`() = runTest(dispatcher) {

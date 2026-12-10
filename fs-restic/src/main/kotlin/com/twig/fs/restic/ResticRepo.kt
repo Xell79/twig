@@ -5,9 +5,90 @@ import com.twig.core.FsException
 import com.twig.core.RandomSource
 import com.twig.core.XFile
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Locale
+
+/** Parse one pack at a time instead of retaining a JSON object graph for the whole index. */
+internal fun parseIndexPacks(json: String, consume: (JSONObject) -> Unit) {
+    val tokener = JSONTokener(json)
+    fun expect(c: Char) {
+        if (tokener.nextClean() != c) throw tokener.syntaxError("Invalid restic index")
+    }
+    expect('{')
+    val keys = HashSet<String>()
+    var foundPacks = false
+    var separator = tokener.nextClean()
+    while (separator != '}') {
+        tokener.back()
+        val key = tokener.nextValue() as? String ?: throw tokener.syntaxError("Invalid restic index key")
+        if (!keys.add(key)) throw tokener.syntaxError("Duplicate restic index key")
+        expect(':')
+        if (key == "packs") {
+            foundPacks = true
+            expect('[')
+            var item = tokener.nextClean()
+            while (item != ']') {
+                tokener.back()
+                consume(tokener.nextValue() as? JSONObject ?: throw tokener.syntaxError("Invalid restic pack"))
+                item = tokener.nextClean()
+                if (item == ',') {
+                    item = tokener.nextClean()
+                } else if (item != ']') {
+                    throw tokener.syntaxError("Invalid restic packs")
+                }
+            }
+        } else {
+            tokener.nextValue()
+        }
+        separator = tokener.nextClean()
+        if (separator == ',') {
+            separator = tokener.nextClean()
+        } else if (separator != '}') {
+            throw tokener.syntaxError("Invalid restic index")
+        }
+    }
+    if (!foundPacks || tokener.nextClean() != '\u0000') throw tokener.syntaxError("Invalid restic index")
+}
+
+/** Repository-local opaque SAF handles; unsuccessful lookups and listings are retried. */
+internal class RepositoryPaths(private val fs: FileSystem) {
+    private val entries = HashMap<Pair<String, String>, XFile>()
+
+    @Synchronized
+    fun child(parent: XFile, name: String, isDir: Boolean): XFile {
+        if (parent.scheme != "saf") return XFile(parent.scheme, "${parent.path}/$name", isDir)
+        return findChild(parent, name, isDir)
+            ?: throw FsException("restic: required repository entry missing")
+    }
+
+    /** Retry only a successful SAF listing that did not contain this pack component. */
+    fun packChild(parent: XFile, name: String, isDir: Boolean): XFile {
+        if (parent.scheme != "saf") return child(parent, name, isDir)
+        for (delay in longArrayOf(250, 500, 1000, 2000)) {
+            findChild(parent, name, isDir)?.let { return it }
+            Thread.sleep(delay)
+        }
+        return findChild(parent, name, isDir)
+            ?: throw FsException("restic: required repository entry missing")
+    }
+
+    @Synchronized
+    private fun findChild(parent: XFile, name: String, isDir: Boolean): XFile? {
+        val key = parent.path to name
+        entries[key]?.takeIf { it.isDir == isDir }?.let { return it }
+        var found: XFile? = null
+        fs.list(parent).forEach {
+            if (it.name == name && it.isDir == isDir) {
+                found = it
+            } else {
+                entries[parent.path to it.name] = it
+            }
+        }
+        return found?.also { entries[key] = it }
+    }
+}
 
 /**
  * An unlocked restic repository (read-only). Reads repository files through the underlying
@@ -20,6 +101,7 @@ class ResticRepo private constructor(
     private val masterKey: ByteArray,
     private val zstd: Zstd,
     private val cache: ObjectCache = ObjectCache.NONE,
+    private val paths: RepositoryPaths,
 ) {
     data class Snapshot(
         val id: String,
@@ -67,13 +149,57 @@ class ResticRepo private constructor(
      */
     private val treeCache = java.util.concurrent.ConcurrentHashMap<String, List<Node>>()
 
-    val snapshots: List<Snapshot> by lazy { loadSnapshots() }
+    internal data class SnapshotListing(
+        val snapshots: List<Snapshot>, val incomplete: Boolean,
+        val missingSafIds: Set<String> = emptySet(), val generation: Long = 0,
+        val observedIds: Set<String> = emptySet(),
+        val missingSinceNanos: Long = 0,
+    )
+
+    @Volatile private var snapshotListing: SnapshotListing? = null
+    private val snapshotLoadLock = Any()
+    internal var snapshotClock: () -> Long = System::nanoTime
+    @Volatile private var snapshotAttempt = 0L
+    private var snapshotFailure: Exception? = null
+
+    internal fun currentSnapshots(): SnapshotListing = snapshotListing ?: synchronized(snapshotLoadLock) {
+        snapshotListing ?: loadSnapshots(null).also { snapshotListing = it }
+    }
+
+    /** Retry only incomplete listings; on failure keep the last usable result. Call off the UI thread. */
+    fun retryIncompleteSnapshots() {
+        val previous = snapshotListing ?: return
+        if (!previous.incomplete) return
+        val attempt = snapshotAttempt
+        synchronized(snapshotLoadLock) {
+            if (snapshotListing !== previous) return
+            if (snapshotAttempt != attempt) {
+                snapshotFailure?.let { throw it }
+                return
+            }
+            try {
+                snapshotListing = loadSnapshots(previous)
+                snapshotFailure = null
+            } catch (e: Exception) {
+                snapshotFailure = e
+                throw e
+            } finally {
+                snapshotAttempt++
+            }
+        }
+    }
+
+    val snapshots: List<Snapshot> get() = currentSnapshots().snapshots
+    val snapshotsIncomplete: Boolean get() = currentSnapshots().incomplete
 
     // ---- directory/file access ----
 
     /** "latest" is a virtual alias, always pointing to the current newest snapshot (snapshots is already sorted newest-first). */
-    fun snapshotByShort(short: String): Snapshot? =
-        if (short == "latest") snapshots.firstOrNull() else snapshots.firstOrNull { it.shortId == short }
+    fun snapshotByShort(short: String): Snapshot? = if (short == "latest") {
+        currentSnapshots().let { if (it.incomplete) null else it.snapshots.firstOrNull() }
+    } else {
+        snapshots.firstOrNull { it.shortId == short }
+    }
 
     fun childrenOfTree(treeId: String): List<Node> = loadTree(treeId)
 
@@ -97,8 +223,7 @@ class ResticRepo private constructor(
     fun openFile(node: Node): InputStream = object : InputStream() {
         private val ids = node.content.iterator()
         private var cur: InputStream = nextChunk()
-        private fun nextChunk(): InputStream =
-            if (ids.hasNext()) readBlob(ids.next()).inputStream() else EMPTY
+        private fun nextChunk(): InputStream = if (ids.hasNext()) readBlob(ids.next()).inputStream() else EMPTY
         override fun read(): Int {
             while (true) {
                 val c = cur.read()
@@ -120,61 +245,109 @@ class ResticRepo private constructor(
     // ---- internals: loading ----
 
     private fun loadTree(treeId: String): List<Node> = treeCache.getOrPut(treeId) {
-        val json = JSONObject(String(readBlob(treeId), Charsets.UTF_8))
-        val arr = json.getJSONArray("nodes")
-        (0 until arr.length()).map { i ->
-            val n = arr.getJSONObject(i)
-            val content = n.optJSONArray("content")
-            Node(
-                name = n.getString("name"),
-                isDir = n.getString("type") == "dir",
-                size = n.optLong("size", 0L),
-                mtime = parseTime(n.optString("mtime", "")),
-                subtree = if (n.isNull("subtree")) null else n.optString("subtree", null),
-                content = if (content == null) emptyList()
-                else (0 until content.length()).map { content.getString(it) },
-            )
+        val bytes = readBlob(treeId)
+        run {
+            val json = JSONObject(String(bytes, Charsets.UTF_8))
+            val arr = json.getJSONArray("nodes")
+            (0 until arr.length()).map { i ->
+                val n = arr.getJSONObject(i)
+                val content = n.optJSONArray("content")
+                Node(
+                    name = n.getString("name"),
+                    isDir = n.getString("type") == "dir",
+                    size = n.optLong("size", 0L),
+                    mtime = parseTime(n.optString("mtime", "")),
+                    subtree = if (n.isNull("subtree")) null else n.optString("subtree", null),
+                    content = if (content == null) {
+                        emptyList()
+                    } else {
+                        (0 until content.length()).map { content.getString(it) }
+                    },
+                )
+            }
         }
     }
 
-    private fun loadSnapshots(): List<Snapshot> =
-        fs.list(sub("snapshots")).filter { !it.isDir }.mapNotNull { f ->
-            runCatching {
-                val json = JSONObject(String(decryptFile(readWhole(f)), Charsets.UTF_8))
-                val time = json.getString("time")
-                val pathsArr = json.optJSONArray("paths")
-                Snapshot(
-                    id = f.name,
-                    shortId = f.name.take(8),
-                    treeId = json.getString("tree"),
-                    timeLabel = time.take(19).replace('T', ' '),
-                    timeMillis = parseTime(time),
-                    hostname = json.optString("hostname", ""),
-                    paths = if (pathsArr == null) emptyList()
-                    else (0 until pathsArr.length()).map { pathsArr.getString(it) },
-                )
-            }.getOrNull()
-        }.sortedByDescending { it.timeMillis }
+    private fun loadSnapshots(previous: SnapshotListing?): SnapshotListing {
+        val files = fs.list(sub("snapshots")).filter { !it.isDir }
+        val cached = previous?.snapshots.orEmpty().filter { it.id.matches(Regex("[0-9a-f]{64}")) }.associateBy { it.id }
+        val ids = files.map { it.name }.toSet()
+        // SAF can silently omit entries; do not retain them as current or trust Latest.
+        var missing = if (repoDir.scheme == "saf") {
+            (previous?.missingSafIds.orEmpty() + previous?.observedIds.orEmpty()) - ids
+        } else emptySet()
+        val now = snapshotClock()
+        val continuing = missing.isNotEmpty() && missing == previous?.missingSafIds &&
+            previous.observedIds.isNotEmpty() && ids.isNotEmpty()
+        val missingSince = if (continuing) {
+            previous.missingSinceNanos
+        } else now
+        var firstFailure: Exception? = null
+        val snapshots = files.mapNotNull { f ->
+            cached[f.name]?.let { return@mapNotNull it }
+            try {
+                val raw = readWhole(f)
+                val plain = decryptFile(raw)
+                run {
+                    val json = JSONObject(String(plain, Charsets.UTF_8))
+                    val time = json.getString("time")
+                    val pathsArr = json.optJSONArray("paths")
+                    Snapshot(
+                        id = f.name,
+                        shortId = f.name.take(8),
+                        treeId = json.getString("tree"),
+                        timeLabel = time.take(19).replace('T', ' '),
+                        timeMillis = parseTime(time),
+                        hostname = json.optString("hostname", ""),
+                        paths = if (pathsArr == null) {
+                            emptyList()
+                        } else {
+                            (0 until pathsArr.length()).map { pathsArr.getString(it) }
+                        },
+                    )
+                }
+            } catch (e: Exception) {
+                rethrowCancellation(e)
+                if (firstFailure == null) firstFailure = e
+                null
+            }
+        }
+        if (snapshots.isEmpty() && firstFailure != null) throw firstFailure!!
+        // A nonempty, readable listing with unchanged omissions after a quiet interval is
+        // treated as a deletion, not proof that the provider enumerated everything.
+        if (missing.isNotEmpty() && snapshots.isNotEmpty() && firstFailure == null &&
+            continuing && now - missingSince >= SAF_DELETE_CONFIRM_NANOS
+        ) missing = emptySet()
+        return SnapshotListing(
+            java.util.Collections.unmodifiableList(snapshots.sortedByDescending { it.timeMillis }),
+            firstFailure != null || missing.isNotEmpty() || (repoDir.scheme == "saf" && files.isEmpty()),
+            missing,
+            (previous?.generation ?: -1) + 1,
+            ids,
+            missingSince,
+        )
+    }
 
     private fun loadIndex(): Map<String, Loc> {
         val index = HashMap<String, Loc>()
         // Do not swallow exceptions: the index is zstd-compressed, so a decompression/parse
         // failure (e.g. zstd unavailable on the platform) must be reported explicitly.
         for (f in fs.list(sub("index")).filter { !it.isDir }) {
-            val json = JSONObject(String(decryptFile(readCached(f)), Charsets.UTF_8))
-            val packs = json.getJSONArray("packs")
-            for (i in 0 until packs.length()) {
-                val pack = packs.getJSONObject(i)
-                val packId = pack.getString("id")
-                val blobs = pack.getJSONArray("blobs")
-                for (j in 0 until blobs.length()) {
-                    val bl = blobs.getJSONObject(j)
-                    index[bl.getString("id")] = Loc(
-                        pack = packId,
-                        offset = bl.getLong("offset"),
-                        length = bl.getInt("length"),
-                        uncompressed = bl.optInt("uncompressed_length", -1),
-                    )
+            val raw = readCached(f)
+            val plain = decryptFile(raw)
+            run {
+                parseIndexPacks(String(plain, Charsets.UTF_8)) { pack ->
+                    val packId = pack.getString("id")
+                    val blobs = pack.getJSONArray("blobs")
+                    for (j in 0 until blobs.length()) {
+                        val bl = blobs.getJSONObject(j)
+                        index[bl.getString("id")] = Loc(
+                            pack = packId,
+                            offset = bl.getLong("offset"),
+                            length = bl.getInt("length"),
+                            uncompressed = bl.optInt("uncompressed_length", -1),
+                        )
+                    }
                 }
             }
         }
@@ -184,11 +357,8 @@ class ResticRepo private constructor(
     /** Read a blob: locate the pack, read the range, decrypt, decompress if needed. */
     private fun readBlob(id: String): ByteArray {
         val loc = index[id] ?: throw FsException("restic: index is missing blob $id")
-        val packFile = XFile(
-            repoDir.scheme,
-            "${repoDir.path}/data/${loc.pack.take(2)}/${loc.pack}",
-            isDir = false,
-        )
+        val data = paths.packChild(repoDir, "data", true)
+        val packFile = paths.packChild(paths.packChild(data, loc.pack.take(2), true), loc.pack, false)
         val raw = readRange(packFile, loc.offset, loc.length)
         val plain = ResticCrypto.decrypt(masterKey, raw)
         return if (loc.uncompressed >= 0) zstd.decompress(plain, loc.uncompressed) else plain
@@ -208,7 +378,7 @@ class ResticRepo private constructor(
 
     // ---- low-level file reads ----
 
-    private fun sub(name: String) = XFile(repoDir.scheme, "${repoDir.path}/$name", isDir = true)
+    private fun sub(name: String) = paths.child(repoDir, name, true)
 
     /**
      * Read an entire "non-pack" file (config / keyfile / snapshot / index) at once.
@@ -287,6 +457,7 @@ class ResticRepo private constructor(
     }
 
     companion object {
+        internal const val SAF_DELETE_CONFIRM_NANOS = 60_000_000_000L
         private val EMPTY = ByteArray(0).inputStream()
 
         /** [readWhole] preallocation cap: when `XFile.size` is unavailable / unreliable, do not size the array from it. */
@@ -302,7 +473,7 @@ class ResticRepo private constructor(
                 names["keys"]?.isDir == true
         }
 
-        /** Open a repository with the password; wrong password (the decrypted JSON cannot be parsed) throws [FsException]. */
+        /** Open a repository with a password; unreadable or invalid config throws [FsException]. */
         fun open(
             fs: FileSystem,
             repoDir: XFile,
@@ -310,12 +481,18 @@ class ResticRepo private constructor(
             zstd: Zstd,
             cache: ObjectCache = ObjectCache.NONE,
         ): ResticRepo {
-            val master = deriveMasterKey(fs, repoDir, password)
-            val repo = ResticRepo(fs, repoDir, master, zstd, cache)
-            // Validate: decrypting config means the password is correct
-            val cfg = repo.decryptFile(repo.readWhole(XFile(repoDir.scheme, "${repoDir.path}/config", false)))
-            runCatching { JSONObject(String(cfg, Charsets.UTF_8)).getInt("version") }
-                .getOrElse { throw FsException("restic: wrong password or corrupt repository") }
+            val paths = RepositoryPaths(fs)
+            val master = deriveMasterKey(fs, repoDir, password, paths)
+            val repo = ResticRepo(fs, repoDir, master, zstd, cache, paths)
+            // This validates the config shape; without a MAC it does not prove the password is correct.
+            try {
+                val raw = repo.readWhole(paths.child(repoDir, "config", false))
+                val cfg = repo.decryptFile(raw)
+                JSONObject(String(cfg, Charsets.UTF_8)).getInt("version")
+            } catch (e: Exception) {
+                rethrowCancellation(e)
+                throw FsException("restic: cannot read repository config")
+            }
             // ★ Do **not** touch the index here: that is the entire reason [index]'s `by lazy`
             //   exists (see its comment). When 7f73d1d changed the index to lazy loading it forgot
             //   to delete the original synchronous call here, so lazy loading never took effect,
@@ -326,27 +503,48 @@ class ResticRepo private constructor(
             return repo
         }
 
-        private fun deriveMasterKey(fs: FileSystem, repoDir: XFile, password: String): ByteArray {
-            val keysDir = XFile(repoDir.scheme, "${repoDir.path}/keys", true)
-            val keyList = try {
-                fs.list(keysDir)
-            } catch (e: Exception) {
-                throw FsException("restic: cannot read keys directory @ ${keysDir.toUri()}: ${e.message}", e)
+        private fun rethrowCancellation(e: Exception) {
+            if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
+        }
+
+        private fun deriveMasterKey(
+            fs: FileSystem,
+            repoDir: XFile,
+            password: String,
+            paths: RepositoryPaths,
+        ): ByteArray {
+            val keyList = fs.list(paths.child(repoDir, "keys", true))
+            val files = keyList.filter { !it.isDir }
+            if (files.isEmpty()) throw FsException("restic: no key file in keys directory")
+            var firstFailure: Exception? = null
+            for (keyFile in files) {
+                try {
+                    val raw = fs.openInput(keyFile).use { it.readBytes() }
+                    val kj = JSONObject(String(raw, Charsets.UTF_8))
+                    val salt = ResticCrypto.base64(kj.getString("salt"))
+                    val data = ResticCrypto.base64(kj.getString("data")).also { require(it.size >= 32) }
+                    val derived = ResticCrypto.deriveKey(
+                        password.toByteArray(Charsets.UTF_8),
+                        salt,
+                        kj.getInt("N"),
+                        kj.getInt("r"),
+                        kj.getInt("p"),
+                    )
+                    val master = try {
+                        val json = JSONObject(String(ResticCrypto.decrypt(derived.copyOfRange(0, 32), data), Charsets.UTF_8))
+                        ResticCrypto.base64(json.getString("encrypt")).also { require(it.size == 32) }
+                    } catch (e: Exception) {
+                        rethrowCancellation(e)
+                        null
+                    }
+                    if (master != null) return master
+                } catch (e: Exception) {
+                    rethrowCancellation(e)
+                    if (firstFailure == null) firstFailure = e
+                }
             }
-            val keyFile = keyList.firstOrNull { !it.isDir }
-                ?: throw FsException("restic: no key file in keys directory @ ${keysDir.toUri()}")
-            val kj = JSONObject(String(fs.openInput(keyFile).use { it.readBytes() }, Charsets.UTF_8))
-            val salt = ResticCrypto.base64(kj.getString("salt"))
-            val derived = ResticCrypto.deriveKey(
-                password.toByteArray(Charsets.UTF_8), salt,
-                kj.getInt("N"), kj.getInt("r"), kj.getInt("p"),
-            )
-            val userKey = derived.copyOfRange(0, 32)
-            val data = ResticCrypto.base64(kj.getString("data"))
-            val masterJson = runCatching {
-                JSONObject(String(ResticCrypto.decrypt(userKey, data), Charsets.UTF_8))
-            }.getOrElse { throw FsException("restic: wrong password") }
-            return ResticCrypto.base64(masterJson.getString("encrypt"))
+            if (firstFailure != null) throw firstFailure
+            throw FsException("restic: wrong password")
         }
 
         /**
@@ -377,8 +575,10 @@ class ResticRepo private constructor(
             val sign = if (tail[i] == '-') -1L else 1L
             val digits = tail.substring(i + 1).filter { it.isDigit() }
             if (digits.length < 4) return 0L
-            return sign * (digits.substring(0, 2).toLong() * 3_600_000L +
-                digits.substring(2, 4).toLong() * 60_000L)
+            return sign * (
+                digits.substring(0, 2).toLong() * 3_600_000L +
+                    digits.substring(2, 4).toLong() * 60_000L
+                )
         }
     }
 }

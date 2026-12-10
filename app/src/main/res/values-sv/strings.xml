@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">Vissa ögonblicksbilder kunde inte läsas. Listan är ofullständig och den senaste bilden är okänd.</string>
     <string name="pane_left">Ruta 1</string>
     <string name="pane_right">Ruta 2</string>
     <string name="action_up">Uppåt</string>

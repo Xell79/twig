@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">कुछ स्नैपशॉट पढ़े नहीं जा सके। सूची अधूरी है और नवीनतम स्नैपशॉट अज्ञात है।</string>
     <string name="pane_left">पैनल 1</string>
     <string name="pane_right">पैनल 2</string>
     <string name="action_up">ऊपर</string>

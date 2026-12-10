@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">部分快照无法读取。列表不完整，无法确定最新快照。</string>
     <string name="pane_left">面板 1</string>
     <string name="pane_right">面板 2</string>
     <string name="action_up">上一级</string>

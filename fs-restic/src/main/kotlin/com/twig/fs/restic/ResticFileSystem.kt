@@ -19,13 +19,37 @@ class ResticFileSystem(
     val repository: XFile? = null,
 ) : FileSystem {
 
-    @Volatile private var listedSnapshots: List<ResticRepo.Snapshot> = emptyList()
+    @Volatile private var listed = ResticRepo.SnapshotListing(emptyList(), false, generation = -1)
+    private val listedLock = Any()
+    private var lastRetryNanos = 0L
+    val snapshotsIncomplete: Boolean get() = listed.incomplete
+
+    /** Retry on a worker thread; a failed retry leaves the last displayed list intact. */
+    fun retryIncompleteSnapshots(): List<XFile> {
+        repo.retryIncompleteSnapshots()
+        return list(root())
+    }
+
+    /** Limit automatic retries even when a provider remains incomplete or fails. */
+    @Synchronized fun shouldRetryIncompleteSnapshots(): Boolean {
+        if (!snapshotsIncomplete) return false
+        val now = System.nanoTime()
+        if (lastRetryNanos != 0L && now - lastRetryNanos < 60_000_000_000L) return false
+        lastRetryNanos = now
+        return true
+    }
+
+    /** Apply the newest published root, not an older worker result. No repository IO. */
+    fun applyListedRoot(apply: (List<XFile>) -> Unit) = synchronized(listedLock) {
+        apply(rootEntries(listed))
+    }
 
     /** Display metadata only: never load snapshots or trees from a UI binding. */
     fun listedSnapshot(path: String): ResticRepo.Snapshot? {
         val id = path.trim('/').substringBefore('/')
-        return if (id == "latest") listedSnapshots.firstOrNull()
-        else listedSnapshots.firstOrNull { it.shortId == id }
+        val view = listed
+        return if (id == "latest") if (view.incomplete) null else view.snapshots.firstOrNull()
+        else view.snapshots.firstOrNull { it.shortId == id }
     }
 
     override val displayName: String = "restic backup"
@@ -54,34 +78,11 @@ class ResticFileSystem(
     override fun list(dir: XFile): List<XFile> {
         val segs = dir.path.trim('/').split('/').filter { it.isNotEmpty() }
         if (segs.isEmpty()) {
-            val snapshots = repo.snapshots
-            listedSnapshots = snapshots
-            val list = snapshots.map { s ->
-                XFile(
-                    scheme = scheme,
-                    path = "/${s.shortId}",
-                    isDir = true,
-                    lastModified = s.timeMillis,
-                    canWrite = false,
-                    displayName = buildString {
-                        append(s.timeLabel)
-                        if (s.hostname.isNotEmpty()) append(" (").append(s.hostname).append(')')
-                    },
-                )
+            val view = repo.currentSnapshots()
+            synchronized(listedLock) {
+                if (view.generation >= listed.generation) listed = view
+                return rootEntries(listed)
             }
-            // "latest" virtual directory, permanently points at the first entry of
-            // repo.snapshots (see snapshotByShort); bookmarking it means bookmarking
-            // "always the latest backup", which does not go stale the way bookmarking
-            // a specific snapshot does once a new backup appears.
-            // This module is pure JVM/Kotlin with no Android Context/string resources;
-            // localized copy does not belong here — displayName stays empty so it falls
-            // back to the path's last segment "latest" (a language-independent stable id);
-            // the localized text shown to users is handled by :app's PaneViewModel.addRestic()
-            // when it recognizes this path.
-            val latest = repo.snapshots.firstOrNull()?.let { s ->
-                XFile(scheme = scheme, path = "/latest", isDir = true, lastModified = s.timeMillis, canWrite = false)
-            }
-            return if (latest != null) listOf(latest) + list else list
         }
         val snap = repo.snapshotByShort(segs.first()) ?: throw FsException("restic: no such snapshot")
         val tree = repo.resolveTree(snap, segs.drop(1)) ?: throw FsException("restic: no such path")
@@ -97,6 +98,36 @@ class ResticFileSystem(
                 )
             }
             .sortedWith(compareByDescending<XFile> { it.isDir }.thenBy { it.name.lowercase() })
+    }
+
+    private fun rootEntries(view: ResticRepo.SnapshotListing): List<XFile> {
+        val snapshots = view.snapshots
+        val list = snapshots.map { s ->
+            XFile(
+                scheme = scheme,
+                path = "/${s.shortId}",
+                isDir = true,
+                lastModified = s.timeMillis,
+                canWrite = false,
+                displayName = buildString {
+                    append(s.timeLabel)
+                    if (s.hostname.isNotEmpty()) append(" (").append(s.hostname).append(')')
+                },
+            )
+        }
+        // "latest" virtual directory, permanently points at the first entry of
+        // repo.snapshots (see snapshotByShort); bookmarking it means bookmarking
+        // "always the latest backup", which does not go stale the way bookmarking
+        // a specific snapshot does once a new backup appears.
+        // This module is pure JVM/Kotlin with no Android Context/string resources;
+        // localized copy does not belong here — displayName stays empty so it falls
+        // back to the path's last segment "latest" (a language-independent stable id);
+        // the localized text shown to users is handled by :app's PaneViewModel.addRestic()
+        // when it recognizes this path.
+        val latest = snapshots.takeUnless { view.incomplete }?.firstOrNull()?.let { s ->
+            XFile(scheme = scheme, path = "/latest", isDir = true, lastModified = s.timeMillis, canWrite = false)
+        }
+        return if (latest != null) listOf(latest) + list else list
     }
 
     override fun openInput(file: XFile): InputStream {

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">Some snapshots could not be read. This list is incomplete; the latest snapshot is unknown.</string>
     <string name="app_name">Twig</string>
     <string name="pane_left">Pane 1</string>
     <string name="pane_right">Pane 2</string>

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">Некоторые снимки не удалось прочитать. Список неполный; последний снимок неизвестен.</string>
     <string name="pane_left">Панель 1</string>
     <string name="pane_right">Панель 2</string>
     <string name="action_up">Вверх</string>

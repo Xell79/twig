@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">No se pudieron leer algunas instantáneas. La lista está incompleta y se desconoce la más reciente.</string>
     <string name="pane_left">Panel 1</string>
     <string name="pane_right">Panel 2</string>
     <string name="action_up">Subir</string>

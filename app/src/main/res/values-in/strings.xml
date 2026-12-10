@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">Beberapa snapshot tidak dapat dibaca. Daftar tidak lengkap dan snapshot terbaru tidak diketahui.</string>
     <string name="pane_left">Panel 1</string>
     <string name="pane_right">Panel 2</string>
     <string name="action_up">Ke atas</string>

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">一部のスナップショットを読み取れませんでした。一覧は不完全で、最新のスナップショットは不明です。</string>
     <string name="pane_left">ペイン1</string>
     <string name="pane_right">ペイン2</string>
     <string name="action_up">上へ</string>

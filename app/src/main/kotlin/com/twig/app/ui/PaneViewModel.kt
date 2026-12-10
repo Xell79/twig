@@ -2310,7 +2310,11 @@ class PaneViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     onResult(true, null)
                 },
-                { rebuild(); onResult(false, it.message) },
+                {
+                    rebuild()
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    onResult(false, str(R.string.info_failed))
+                },
             )
         }
     }
@@ -3834,8 +3838,10 @@ class PaneViewModel(app: Application) : AndroidViewModel(app) {
             }
             val mine = landExpand(nodeKey)
             r.fold(
-                onSuccess = { (_, snaps) ->
-                    putChildren(nodeKey, snaps)
+                onSuccess = { (scheme, snaps) ->
+                    val fs = FsRegistry.of(scheme) as? ResticFileSystem
+                    if (fs != null) fs.applyListedRoot { putChildren(nodeKey, it) }
+                    else putChildren(nodeKey, snaps)
                     if (mine) accordionExpand(nodeKey)
                     rebuild()
                     onResult(true, null)
@@ -3843,7 +3849,8 @@ class PaneViewModel(app: Application) : AndroidViewModel(app) {
                 onFailure = {
                     forgetRestic(nodeKey)
                     rebuild()
-                    onResult(false, it.message)
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    onResult(false, getApplication<Application>().getString(R.string.restic_wrong_pw, str(R.string.info_failed)))
                 },
             )
         }
@@ -3875,7 +3882,18 @@ class PaneViewModel(app: Application) : AndroidViewModel(app) {
         if (collapseBranch(node.key)) {
             rebuild()
         } else {
-            accordionExpand(node.key); rebuild()
+            accordionExpand(node.key)
+            val fs = resticScheme[node.key]?.let { FsRegistry.of(it) as? ResticFileSystem }
+            if (fs != null && !connecting.contains(node.key) && fs.shouldRetryIncompleteSnapshots() && connecting.add(node.key)) {
+                rebuild()
+                viewModelScope.launch {
+                    val result = runCatching { withContext(io) { fs.retryIncompleteSnapshots() } }
+                    landExpand(node.key)
+                    result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    result.onSuccess { fs.applyListedRoot { rows -> putChildren(node.key, rows) } }
+                    rebuild()
+                }
+            } else rebuild()
         }
     }
 
@@ -4084,7 +4102,7 @@ class PaneViewModel(app: Application) : AndroidViewModel(app) {
                             }
                             rebuild(); onResult(true, null)
                         },
-                        { rebuild(); if (mine) onResult(false, it.message) },
+                        { rebuild(); if (mine) onResult(false, if (node.fav.kind == "restic") str(R.string.info_failed) else it.message) },
                     )
                 }
             }
@@ -4773,13 +4791,20 @@ class PaneViewModel(app: Application) : AndroidViewModel(app) {
         val exp = expanded.contains(nodeKey)
         rows += ResticNode(dir, depth, exp, unlocked, busy(nodeKey))
         if (exp && unlocked) {
+            val fs = resticScheme[nodeKey]?.let { FsRegistry.of(it) as? ResticFileSystem }
             // fs-restic is a pure JVM module with no string resources available, so
             // the "latest" virtual directory (path=="/latest") only carries the raw,
             // language-neutral name; apply the shared display label here.
-            visible(children[nodeKey]).forEach { f ->
-                val shown = if (f.path == "/latest") f.copy(displayName = com.twig.app.ResticLocation.LATEST_NAME) else f
-                addFile(rows, shown, depth + 1)
+            val renderRoot: (List<XFile>) -> Unit = { entries ->
+                if (fs?.snapshotsIncomplete == true) {
+                    rows += ActionNode("restic_incomplete:$nodeKey", str(R.string.restic_snapshots_incomplete), depth + 1, informational = true)
+                }
+                visible(entries).forEach { f ->
+                    val shown = if (f.path == "/latest") f.copy(displayName = com.twig.app.ResticLocation.LATEST_NAME) else f
+                    addFile(rows, shown, depth + 1)
+                }
             }
+            if (fs != null) fs.applyListedRoot(renderRoot) else renderRoot(children[nodeKey].orEmpty())
         }
     }
 

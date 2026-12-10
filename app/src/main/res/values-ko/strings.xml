@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">일부 스냅샷을 읽을 수 없습니다. 목록이 불완전하여 최신 스냅샷을 알 수 없습니다.</string>
     <string name="pane_left">창 1</string>
     <string name="pane_right">창 2</string>
     <string name="action_up">상위로</string>

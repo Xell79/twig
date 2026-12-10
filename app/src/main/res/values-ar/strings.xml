@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">تعذرت قراءة بعض اللقطات. القائمة غير مكتملة وأحدث لقطة غير معروفة.</string>
     <string name="pane_left">اللوحة 1</string>
     <string name="pane_right">اللوحة 2</string>
     <string name="action_up">لأعلى</string>

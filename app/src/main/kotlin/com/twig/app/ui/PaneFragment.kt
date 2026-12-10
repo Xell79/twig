@@ -274,7 +274,7 @@ class PaneFragment : Fragment() {
                         askDataAccess(XFile("file", node.id.removePrefix(AndroidDataAccess.ACTION_PREFIX), true))
                     else if (node.id.startsWith("add_")) host?.onAddServer(node.id.removePrefix("add_"))
                 is PaneViewModel.ResticNode -> when {
-                    node.connecting -> Unit // Unlocking in progress — don't show the password dialog again / don't stack another unlock.
+                    node.connecting && !node.unlocked -> Unit // Do not stack unlocks; an unlocked retry may still be collapsed.
                     node.unlocked -> viewModel.toggleRestic(node)
                     else -> unlockRestic(node)
                 }
@@ -2876,7 +2876,7 @@ class PaneFragment : Fragment() {
             if (ok) {
                 if (save) Prefs.setResticPassword(requireContext(), node.repoDir.path, password)
             } else {
-                toast(getString(R.string.restic_wrong_pw, err ?: ""))
+                toast(err ?: getString(R.string.info_failed))
             }
         }
     }
@@ -4061,7 +4061,7 @@ class PaneFragment : Fragment() {
                     if (ok) {
                         if (save.isChecked) Prefs.setResticPassword(ctx, repoPath, text)
                     } else {
-                        toast(getString(R.string.restic_wrong_pw, err ?: ""))
+                        toast(err ?: getString(R.string.info_failed))
                     }
                 }
             }

@@ -106,6 +106,13 @@ its listing size must still describe the followed stream for copy/resume checks.
 | `:git-lite` | Mini git in pure Kotlin (`GitRepo`/`ObjectStore`/`IndexFile`/patience `Diff`) for browsing worktree status and history; worktrees/submodules via `GitLayout` + `WorktreeGitFs` |
 | `:app` | Dual-pane UI, permissions, mutations, viewers, terminal, SAF fallback, WiFi sharing service, website bookmarks and customization |
 
+For an unlocked restic repository on SAF, missing previously observed snapshot IDs
+hide Latest. A nonempty readable listing with the same missing IDs after at least
+60 seconds is treated as deletion; this is a bounded heuristic, not evidence of
+provider completeness. Empty listings never confirm deletion. Automatic retries on
+reopening are limited to one per minute, including failures; no timer is scheduled.
+The initial SAF enumeration can silently omit entries without detection.
+
 ## SMB authentication
 
 SMB2/3 uses the bundled libsmb2; SMB1 is an explicit, separate backend, never an

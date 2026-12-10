@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restic_snapshots_incomplete">Không thể đọc một số bản chụp. Danh sách chưa đầy đủ và không xác định được bản mới nhất.</string>
     <string name="pane_left">Khung 1</string>
     <string name="pane_right">Khung 2</string>
     <string name="action_up">Lên trên</string>
