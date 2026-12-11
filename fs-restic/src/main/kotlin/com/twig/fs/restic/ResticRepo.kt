@@ -513,38 +513,26 @@ class ResticRepo private constructor(
             password: String,
             paths: RepositoryPaths,
         ): ByteArray {
-            val keyList = fs.list(paths.child(repoDir, "keys", true))
-            val files = keyList.filter { !it.isDir }
-            if (files.isEmpty()) throw FsException("restic: no key file in keys directory")
-            var firstFailure: Exception? = null
-            for (keyFile in files) {
-                try {
-                    val raw = fs.openInput(keyFile).use { it.readBytes() }
-                    val kj = JSONObject(String(raw, Charsets.UTF_8))
-                    val salt = ResticCrypto.base64(kj.getString("salt"))
-                    val data = ResticCrypto.base64(kj.getString("data")).also { require(it.size >= 32) }
-                    val derived = ResticCrypto.deriveKey(
-                        password.toByteArray(Charsets.UTF_8),
-                        salt,
-                        kj.getInt("N"),
-                        kj.getInt("r"),
-                        kj.getInt("p"),
-                    )
-                    val master = try {
-                        val json = JSONObject(String(ResticCrypto.decrypt(derived.copyOfRange(0, 32), data), Charsets.UTF_8))
-                        ResticCrypto.base64(json.getString("encrypt")).also { require(it.size == 32) }
-                    } catch (e: Exception) {
-                        rethrowCancellation(e)
-                        null
-                    }
-                    if (master != null) return master
-                } catch (e: Exception) {
-                    rethrowCancellation(e)
-                    if (firstFailure == null) firstFailure = e
-                }
+            val keyFile = fs.list(paths.child(repoDir, "keys", true)).firstOrNull { !it.isDir }
+                ?: throw FsException("restic: no key file in keys directory")
+            val raw = fs.openInput(keyFile).use { it.readBytes() }
+            val kj = JSONObject(String(raw, Charsets.UTF_8))
+            val salt = ResticCrypto.base64(kj.getString("salt"))
+            val data = ResticCrypto.base64(kj.getString("data")).also { require(it.size >= 32) }
+            val derived = ResticCrypto.deriveKey(
+                password.toByteArray(Charsets.UTF_8),
+                salt,
+                kj.getInt("N"),
+                kj.getInt("r"),
+                kj.getInt("p"),
+            )
+            val json = try {
+                JSONObject(String(ResticCrypto.decrypt(derived.copyOfRange(0, 32), data), Charsets.UTF_8))
+            } catch (e: Exception) {
+                rethrowCancellation(e)
+                throw FsException("restic: wrong password")
             }
-            if (firstFailure != null) throw firstFailure
-            throw FsException("restic: wrong password")
+            return ResticCrypto.base64(json.getString("encrypt")).also { require(it.size == 32) }
         }
 
         /**
